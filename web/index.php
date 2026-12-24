@@ -85,7 +85,7 @@ $maxBytes = min(iniBytes(ini_get('upload_max_filesize')), iniBytes(ini_get('post
 <body>
 <main>
   <h1>XML to CSV Converter</h1>
-  <p class="sub">Drop in XML files and download spreadsheet-ready CSVs. Each type of record (for example shares and loans) gets its own CSV file.</p>
+  <p class="sub">Drop in XML files and download spreadsheet-ready CSVs. Each type of record (for example books and members) gets its own CSV file.</p>
 
   <div id="drop" tabindex="0" role="button" aria-label="Choose XML files to convert">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

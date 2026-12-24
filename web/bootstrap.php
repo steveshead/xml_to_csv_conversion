@@ -4,7 +4,7 @@
  *
  * Each upload becomes a "job": a random-ID directory under the system temp
  * dir holding the generated CSVs. Jobs are deleted after JOB_TTL_SECONDS,
- * since the output may contain sensitive member data.
+ * since the output may contain sensitive data.
  */
 
 require __DIR__ . '/../lib/converter.php';
