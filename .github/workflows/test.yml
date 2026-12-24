@@ -101,8 +101,13 @@ jobs:
         run: |
           docker run -d --name app2 -p 9000:9000 -e PORT=9000 -e MAX_UPLOAD=2G -e APP_PASSWORD=pw xml-to-csv
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:9000/health.php && break; sleep 1; done
-          curl -fsS -u x:pw http://127.0.0.1:9000/ | grep -q 'Up to 2G per file'
+          shown=$(curl -fsS -u x:pw http://127.0.0.1:9000/ | grep -o 'Up to [^<]*' || true)
+          echo "Page shows: $shown"
+          docker exec app2 php -r 'echo "upload_max_filesize=", ini_get("upload_max_filesize"), " post_max_size=", ini_get("post_max_size"), PHP_EOL;'
+          test "$shown" = 'Up to 2G per file'
 
       - name: Container logs
         if: always()
-        run: docker logs app || true
+        run: |
+          docker logs app || true
+          docker logs app2 || true
