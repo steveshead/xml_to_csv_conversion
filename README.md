@@ -2,7 +2,9 @@
 
 Converts XML files to CSV without needing to know the file's structure. It
 finds the repeating record elements on its own and writes one CSV per record
-type. Use it from a drag-and-drop page in your browser or from the command line.
+type. Use it from a drag-and-drop page in your browser, from the command line,
+or deploy it to the web so your team can use it without installing anything
+(see [DEPLOY.md](DEPLOY.md)).
 
 ## Requirements
 
@@ -32,11 +34,12 @@ XML attributes as columns** before adding files to export attributes too (see
 
 Options, for both `serve.sh` and `serve.bat`:
 
-| Variable     | Default     | Purpose                                              |
-|--------------|-------------|------------------------------------------------------|
-| `PORT`       | `8080`      | Port to listen on                                    |
-| `MAX_UPLOAD` | `1G`        | Largest XML file accepted                            |
-| `HOST`       | `127.0.0.1` | Set to `0.0.0.0` to allow other machines to connect  |
+| Variable       | Default     | Purpose                                             |
+|----------------|-------------|-----------------------------------------------------|
+| `PORT`         | `8080`      | Port to listen on                                   |
+| `MAX_UPLOAD`   | `1G`        | Largest XML file accepted                           |
+| `HOST`         | `127.0.0.1` | Set to `0.0.0.0` to allow other machines to connect |
+| `APP_PASSWORD` | (none)      | Password other machines must enter                  |
 
 For example: `PORT=9000 MAX_UPLOAD=2G ./serve.sh`. On Windows, run
 `set PORT=9000` in the Command Prompt first, then `serve.bat`.
@@ -48,9 +51,24 @@ own.
 
 Everything runs on your own machine and nothing is sent anywhere else.
 Converted CSVs are kept in your system's temp folder and deleted after an hour,
-or straight away when you click **Delete files**. The page has no login, so
-leave `HOST` at its default unless you trust everyone who can reach your
-machine.
+or straight away when you click **Delete files**.
+
+You never need a password on your own machine. To share it with others on your
+network, set both `HOST` and a password, for example
+`HOST=0.0.0.0 APP_PASSWORD=choose-one ./serve.sh`. Without a password, other
+machines are turned away.
+
+## Deploying to the web
+
+To put the converter on a server so others can use it from their browsers, see
+[DEPLOY.md](DEPLOY.md). It covers:
+
+- **Container hosts** (Render, Railway, Fly.io, Google Cloud Run, or any server
+  with Docker) using the included `Dockerfile`.
+- **Ordinary PHP hosting** (Apache, nginx, cPanel-style shared hosting).
+
+A web deployment asks for a password (`APP_PASSWORD`) and won't serve anyone
+until one is set, unless you explicitly choose to make it public.
 
 ## Command line
 
@@ -141,7 +159,9 @@ becomes:
 - **Streaming:** the file is read with `XMLReader` in passes rather than loaded
   into memory, so large files are fine.
 - **Layout:** the conversion logic lives in `lib/converter.php`, shared by the
-  command-line script and the web interface in `web/`.
+  command-line script and the web interface in `web/`. Deployment files are
+  `Dockerfile`, `docker/`, `deploy/`, `config.example.php` and the
+  `.htaccess` and `.user.ini` files.
 
 ## Limitations
 

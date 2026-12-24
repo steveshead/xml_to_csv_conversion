@@ -3,7 +3,9 @@
 #
 #   ./serve.sh                 # http://localhost:8080, this machine only
 #   PORT=9000 ./serve.sh       # use a different port
-#   HOST=0.0.0.0 ./serve.sh    # let others on the network reach it (no login, so use with care)
+#   HOST=0.0.0.0 APP_PASSWORD=secret ./serve.sh
+#                              # let others on the network reach it, with a password
+#                              # (or PUBLIC_ACCESS=true instead of a password to allow anyone)
 #   MAX_UPLOAD=2G ./serve.sh   # raise the per-file upload limit (default 1G)
 
 cd "$(dirname "$0")/web" || exit 1

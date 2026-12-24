@@ -1,0 +1,31 @@
+# Apache settings for shared PHP hosting. Ignored by the Docker image,
+# nginx, and PHP's built-in server.
+Options -Indexes
+
+# Don't serve .user.ini or other dotfiles.
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
+
+# Hand the password header to PHP when it runs as CGI/FastCGI, which
+# otherwise drops it and asks for the password forever.
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{HTTP:Authorization} .
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+</IfModule>
+
+# Upload limits when PHP runs as an Apache module. PHP-FPM hosts read
+# .user.ini in this folder instead. Your host may cap these lower.
+<IfModule mod_php.c>
+    php_value upload_max_filesize 1G
+    php_value post_max_size 1G
+    php_value max_execution_time 300
+    php_value memory_limit 512M
+</IfModule>
+<IfModule mod_php7.c>
+    php_value upload_max_filesize 1G
+    php_value post_max_size 1G
+    php_value max_execution_time 300
+    php_value memory_limit 512M
+</IfModule>

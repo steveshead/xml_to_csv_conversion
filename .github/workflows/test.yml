@@ -1,0 +1,108 @@
+name: Test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  php:
+    name: PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['7.1', '7.4', '8.0', '8.1', '8.2', '8.3', '8.4']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: xmlreader, zip
+          coverage: none
+
+      - name: Lint
+        run: find . -name '*.php' -not -path './.git/*' -print0 | xargs -0 -n1 php -l
+
+      - name: Command line converts the README example
+        run: |
+          out=$(mktemp -d)
+          php xml_to_csv_conversion.php examples/library.xml "$out"
+          printf 'title,author,year\nDune,"Frank Herbert",1965\nEmma,"Jane Austen",\n' | diff - "$out/library.book.csv"
+          printf 'name,joined\nAna,2024-03-01\nBen,2025-07-19\n' | diff - "$out/library.member.csv"
+
+      - name: Command line exports attributes
+        run: |
+          out=$(mktemp -d)
+          printf '<books><book id="1"><title lang="en">Dune</title></book><book id="2"><title lang="en">Emma</title></book></books>' > "$out/attrs.xml"
+          php xml_to_csv_conversion.php --attributes "$out/attrs.xml"
+          printf '@id,title,title@lang\n1,Dune,en\n2,Emma,en\n' | diff - "$out/attrs.book.csv"
+
+      - name: Command line rejects invalid XML
+        run: |
+          printf '<a><b>1</b><b>2' > /tmp/bad.xml
+          if php xml_to_csv_conversion.php /tmp/bad.xml; then echo "expected failure"; exit 1; fi
+
+      - name: Web interface converts a file
+        run: |
+          (cd web && php -S 127.0.0.1:8080 > /tmp/server.log 2>&1 &)
+          sleep 1
+          curl -fsS http://127.0.0.1:8080/ | grep -q 'Drag &amp; drop'
+          curl -fsS -F file=@examples/library.xml http://127.0.0.1:8080/convert.php | tee /tmp/r.json | grep -q '"library.book.csv"'
+          id=$(php -r 'echo json_decode(file_get_contents("/tmp/r.json"))->id;')
+          curl -fsS "http://127.0.0.1:8080/download.php?id=$id&file=library.book.csv" | head -1 | grep -qx 'title,author,year'
+          # A visitor arriving through a proxy is refused when no password is set.
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.9' http://127.0.0.1:8080/)
+          test "$code" = 503
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: docker build -t xml-to-csv .
+
+      - name: Refuses to start without a password
+        run: |
+          if docker run --rm xml-to-csv; then echo "expected the container to refuse to start"; exit 1; fi
+
+      - name: Start with a password
+        run: |
+          docker run -d --name app -p 8080:8080 -e APP_PASSWORD=test-pw xml-to-csv
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/health.php && break; sleep 1; done
+
+      - name: Password is enforced
+        run: |
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' -u x:wrong http://127.0.0.1:8080/)" = 401
+          curl -fsS -u x:test-pw http://127.0.0.1:8080/ | grep -q 'Up to 1G per file'
+
+      - name: Converts and downloads
+        run: |
+          curl -fsS -u x:test-pw -F file=@examples/library.xml http://127.0.0.1:8080/convert.php | tee /tmp/r.json
+          id=$(python3 -c 'import json; print(json.load(open("/tmp/r.json"))["id"])')
+          curl -fsS -u x:test-pw "http://127.0.0.1:8080/download.php?id=$id&file=library.member.csv" | head -1 | grep -qx 'name,joined'
+          curl -fsS -u x:test-pw -o /tmp/all.zip "http://127.0.0.1:8080/download.php?id=$id&all=1"
+          unzip -l /tmp/all.zip | grep -q library.book.csv
+
+      - name: Only web/ is served
+        run: |
+          for path in lib/converter.php ../lib/converter.php config.example.php; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -u x:test-pw "http://127.0.0.1:8080/$path")
+            echo "$path -> $code"; test "$code" = 404
+          done
+
+      - name: PORT and MAX_UPLOAD settings work
+        run: |
+          docker run -d --name app2 -p 9000:9000 -e PORT=9000 -e MAX_UPLOAD=2G -e APP_PASSWORD=pw xml-to-csv
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:9000/health.php && break; sleep 1; done
+          curl -fsS -u x:pw http://127.0.0.1:9000/ | grep -q 'Up to 2G per file'
+
+      - name: Container logs
+        if: always()
+        run: docker logs app || true

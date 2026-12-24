@@ -1,0 +1,14 @@
+# Only used when the whole project folder is the web root, as on many
+# shared hosts. Sends every request into web/, so lib/, config.php and the
+# rest of the project can't be fetched. (Better still, point the site's
+# document root at web/ and this file is never read.)
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^(?!web/)(.*)$ web/$1 [L]
+</IfModule>
+
+<IfModule !mod_rewrite.c>
+    Require all denied
+</IfModule>

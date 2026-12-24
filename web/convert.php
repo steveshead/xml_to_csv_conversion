@@ -15,8 +15,6 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     jsonResponse(['error' => 'POST an XML file to this endpoint.'], 405);
 }
 
-cleanupOldJobs();
-
 // When the body exceeds post_max_size PHP silently drops it, leaving $_FILES empty.
 if (empty($_FILES) && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
     jsonResponse(['error' => 'File is larger than the server allows (post_max_size = '

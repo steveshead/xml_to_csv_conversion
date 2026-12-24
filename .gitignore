@@ -11,3 +11,6 @@ Thumbs.db
 *.xml
 *.csv
 !examples/*.xml
+
+# Local settings for web deployments (see config.example.php)
+config.php

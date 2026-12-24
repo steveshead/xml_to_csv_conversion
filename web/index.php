@@ -1,4 +1,6 @@
 <?php
+require __DIR__ . '/bootstrap.php';
+
 function iniBytes(string $v): int
 {
     $n = (int)$v;

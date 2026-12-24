@@ -5,7 +5,8 @@ rem
 rem Options: set any of these in the same Command Prompt before running it.
 rem   set PORT=9000        use a different port (default 8080)
 rem   set MAX_UPLOAD=2G    raise the per-file upload limit (default 1G)
-rem   set HOST=0.0.0.0     let others on the network reach it (no login, so use with care)
+rem   set HOST=0.0.0.0     let others on the network reach it; they'll need a password:
+rem   set APP_PASSWORD=... password others must enter (or set PUBLIC_ACCESS=true to allow anyone)
 
 setlocal
 cd /d "%~dp0web" || exit /b 1

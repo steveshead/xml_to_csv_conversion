@@ -1,0 +1,32 @@
+# Example nginx site for the converter with PHP-FPM. Adjust the paths, the
+# server name, and the PHP-FPM socket for your server, and add HTTPS (for
+# example with Certbot): the password is sent with every request.
+server {
+    listen 80;
+    server_name converter.example.com;
+
+    # Serve only web/, never the project folder.
+    root /var/www/xml_to_csv_conversion/web;
+    index index.php;
+
+    # Largest upload accepted; keep in step with upload_max_filesize.
+    client_max_body_size 1G;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    location ~ \.php$ {
+        try_files $uri =404;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_param HTTP_AUTHORIZATION $http_authorization;
+        fastcgi_pass unix:/run/php/php-fpm.sock;
+        fastcgi_read_timeout 300;
+    }
+
+    # Hide .htaccess, .user.ini and other dotfiles.
+    location ~ /\. {
+        deny all;
+    }
+}

@@ -1,0 +1,6 @@
+# Only lib/, web/ and docker/ are needed in the image. Keep data files and
+# local settings out of the build context.
+*
+!lib/
+!web/
+!docker/
