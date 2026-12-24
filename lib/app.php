@@ -73,10 +73,16 @@ function describeRetention(): string
     return implode(' ', $parts);
 }
 
-function jobsRoot(): string
+/**
+ * The folder holding every job. Only the web server creates it (when the
+ * first job starts), so that it belongs to the web server's user: if the
+ * cleanup script, which may run as a different user such as root, created
+ * it, the web server couldn't add jobs to it.
+ */
+function jobsRoot(bool $create = false): string
 {
     $root = sys_get_temp_dir() . '/xml-to-csv-jobs';
-    if (!is_dir($root)) {
+    if ($create && !is_dir($root)) {
         @mkdir($root, 0700, true);
     }
     return $root;
@@ -85,7 +91,7 @@ function jobsRoot(): string
 function createJob(): array
 {
     $id = bin2hex(random_bytes(16));
-    $dir = jobsRoot() . '/' . $id;
+    $dir = jobsRoot(true) . '/' . $id;
     if (!@mkdir($dir, 0700)) {
         throw new RuntimeException('Could not create a folder for the converted files.');
     }

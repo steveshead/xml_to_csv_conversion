@@ -124,7 +124,7 @@ jobs:
 
       - name: Converts and downloads
         run: |
-          curl -fsS -u x:test-pw -F file=@examples/library.xml http://127.0.0.1:8080/convert.php | tee /tmp/r.json
+          curl -sS --fail-with-body -u x:test-pw -F file=@examples/library.xml http://127.0.0.1:8080/convert.php | tee /tmp/r.json
           id=$(python3 -c 'import json; print(json.load(open("/tmp/r.json"))["id"])')
           curl -fsS -u x:test-pw "http://127.0.0.1:8080/download.php?id=$id&file=library.member.csv" | head -1 | grep -qx 'name,joined'
           curl -fsS -u x:test-pw -o /tmp/all.zip "http://127.0.0.1:8080/download.php?id=$id&all=1"
@@ -155,7 +155,7 @@ jobs:
           docker run -d --name app3 -p 9100:8080 -e APP_PASSWORD=pw -e RETENTION_MINUTES=1 xml-to-csv
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:9100/health.php && break; sleep 1; done
           curl -fsS -u x:pw http://127.0.0.1:9100/ | grep -q 'deleted automatically after 1 minute'
-          id=$(curl -fsS -u x:pw -F file=@examples/library.xml http://127.0.0.1:9100/convert.php | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+          id=$(curl -sS --fail-with-body -u x:pw -F file=@examples/library.xml http://127.0.0.1:9100/convert.php | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
           docker exec app3 sh -c "ls -A /tmp/xml-to-csv-jobs/$id"
           # Age the job past the retention period; the background loop should delete it within a minute.
           docker exec app3 sh -c "echo $(( $(date +%s) - 120 )) > /tmp/xml-to-csv-jobs/$id/.created"
