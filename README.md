@@ -1,15 +1,51 @@
 # XML to CSV Converter
 
-A single PHP script that converts XML files to CSV without needing to know the
-file's structure. It finds the repeating record elements on its own and writes
-one CSV per record type.
+Converts XML files to CSV without needing to know the file's structure. It
+finds the repeating record elements on its own and writes one CSV per record
+type. Use it from a drag-and-drop page in your browser or from the command line.
 
 ## Requirements
 
-- PHP 7.1 or later, run from the command line
+- PHP 7.1 or later
 - The `XMLReader` extension, which ships with PHP and is enabled by default
+- For the "Download all (.zip)" button in the web interface: the `zip`
+  extension (single-CSV downloads work without it)
 
-## Usage
+## Web interface
+
+The simplest way to use it. From the project folder, run:
+
+```sh
+./serve.sh
+```
+
+Then open <http://localhost:8080>, drag one or more XML files onto the page
+(or click **Choose files**), and download the CSVs. Files with more than one
+record type also get a **Download all (.zip)** button.
+
+On Windows, or anywhere without `bash`, run the same server directly:
+
+```sh
+php -d upload_max_filesize=1G -d post_max_size=1G -S 127.0.0.1:8080 -t web
+```
+
+Options for `serve.sh`:
+
+| Variable     | Default     | Purpose                                              |
+|--------------|-------------|------------------------------------------------------|
+| `PORT`       | `8080`      | Port to listen on                                    |
+| `MAX_UPLOAD` | `1G`        | Largest XML file accepted                            |
+| `HOST`       | `127.0.0.1` | Set to `0.0.0.0` to allow other machines to connect  |
+
+For example: `PORT=9000 MAX_UPLOAD=2G ./serve.sh`.
+
+Everything runs on your own machine and nothing is sent anywhere else.
+Converted CSVs are kept in your system's temp folder and deleted after an hour,
+or straight away when you click **Delete files**. The page has no login, so
+leave `HOST` at its default unless you trust everyone who can reach your
+machine.
+
+## Command line
 
 ```sh
 php xml_to_csv_conversion.php                   # convert every *.xml next to the script
@@ -20,7 +56,8 @@ php xml_to_csv_conversion.php <input> <out_dir> # write the CSVs to out_dir inst
 
 Each CSV is named `<input>.<tag>.csv` and is written next to its input file
 unless you pass `<out_dir>`. If a CSV with that name already exists, it is
-overwritten.
+overwritten. A file that isn't valid XML is reported as an error and the script
+exits with status 1.
 
 ## Example
 
@@ -69,6 +106,8 @@ Ben,2025-07-19
   leaves out an optional field gets an empty cell in that column.
 - **Streaming:** the file is read with `XMLReader` in passes rather than loaded
   into memory, so large files are fine.
+- **Layout:** the conversion logic lives in `lib/converter.php`, shared by the
+  command-line script and the web interface in `web/`.
 
 ## Limitations
 
