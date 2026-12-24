@@ -11,11 +11,11 @@
 FROM php:8.3-apache
 
 # The zip extension powers "Download all (.zip)". XMLReader is built in.
+# libzip-dev stays installed: it's small, and it keeps the zip library the
+# extension needs without naming a Debian-release-specific package.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libzip-dev \
     && docker-php-ext-install zip \
-    && apt-get purge -y --auto-remove libzip-dev \
-    && apt-get install -y --no-install-recommends libzip4 \
     && rm -rf /var/lib/apt/lists/*
 
 ENV PORT=8080 \
