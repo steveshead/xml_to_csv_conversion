@@ -85,10 +85,15 @@ $zipAvailable = class_exists('ZipArchive');
   }
   td a:hover, .link:hover { text-decoration: underline; }
 
-  .options { display: flex; align-items: center; gap: 8px; margin-top: 14px; color: var(--muted); font-size: 14px; }
-  .options input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
-  .options label { cursor: pointer; }
+  .options { margin: 14px 0 0; padding: 0; border: 0; color: var(--muted); font-size: 14px; display: grid; gap: 8px; }
+  .options legend { padding: 0; margin-bottom: 2px; font-weight: 600; color: var(--text); }
+  .option { display: flex; align-items: flex-start; gap: 8px; }
+  .option input { width: 16px; height: 16px; accent-color: var(--accent); margin: 2px 0 0; flex: none; }
+  .option label { cursor: pointer; }
   .options code { font-size: 13px; }
+  .warn { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+  .warn::before { content: "⚠ "; }
+  .warn.expiry::before { content: none; }
 
   td.preview-cell { padding: 0 0 12px; border-top: 0; }
   .preview { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; max-width: 100%; }
@@ -107,7 +112,7 @@ $zipAvailable = class_exists('ZipArchive');
 <body>
 <main>
   <h1>XML to CSV Converter</h1>
-  <p class="sub">Drop in XML files and download spreadsheet-ready CSVs. Each type of record (for example books and members) gets its own CSV file.</p>
+  <p class="sub">Drop in XML files and download spreadsheet-ready CSVs or an Excel workbook. Each type of record (for example books and members) gets its own CSV file and Excel sheet.</p>
 
   <div id="drop" tabindex="0" role="button" aria-label="Choose XML files to convert">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -120,20 +125,31 @@ $zipAvailable = class_exists('ZipArchive');
     <input id="picker" type="file" accept=".xml,text/xml,application/xml" multiple hidden>
   </div>
 
-  <div class="options">
-    <input id="attributes" type="checkbox">
-    <label for="attributes">Include XML attributes as columns (for example <code>&lt;book id="7"&gt;</code> adds an <code>@id</code> column)</label>
-  </div>
+  <fieldset class="options">
+    <legend>Options (apply to files you add next)</legend>
+    <div class="option">
+      <input id="attributes" type="checkbox">
+      <label for="attributes">Include XML attributes as columns (for example <code>&lt;book id="7"&gt;</code> adds an <code>@id</code> column)</label>
+    </div>
+    <div class="option">
+      <input id="nested" type="checkbox">
+      <label for="nested">Give nested elements their own columns (for example <code>address/street</code> and <code>address/city</code> instead of one combined <code>address</code>)</label>
+    </div>
+    <div class="option">
+      <input id="protect_formulas" type="checkbox">
+      <label for="protect_formulas">Protect CSVs against spreadsheet formulas (adds <code>'</code> before values starting with <code>=</code> <code>+</code> <code>-</code> <code>@</code>, except numbers; the Excel file never runs formulas)</label>
+    </div>
+  </fieldset>
 
   <ul id="jobs" aria-live="polite"></ul>
 
-  <p class="note">Files are converted on this server and are not sent anywhere else. Converted files are deleted automatically after one hour, or right away when you click "Delete files".</p>
+  <p class="note">Files are converted on this server and are not sent anywhere else. Your uploaded XML is deleted as soon as it's converted. The converted files are deleted automatically after <?= htmlspecialchars(describeRetention()) ?>, or right away when you click "Delete files".</p>
 </main>
 
 <script>
 const MAX_BYTES = <?= (int)$maxBytes ?>;
 const ZIP_AVAILABLE = <?= $zipAvailable ? 'true' : 'false' ?>;
-const attributesBox = document.getElementById('attributes');
+const OPTION_NAMES = ['attributes', 'nested', 'protect_formulas'];
 const drop = document.getElementById('drop');
 const picker = document.getElementById('picker');
 const jobsEl = document.getElementById('jobs');
@@ -157,7 +173,8 @@ function addFiles(fileList) {
     if (!/\.xml$/i.test(file.name)) { fail(job, 'This is not an .xml file.'); continue; }
     if (MAX_BYTES > 0 && file.size > MAX_BYTES) { fail(job, `File is ${fmtSize(file.size)}; the limit is ${fmtSize(MAX_BYTES)}.`); continue; }
     // Use the checkbox as it is when the file is added, not when its turn comes.
-    queue.push({ file, job, attributes: attributesBox.checked });
+    const options = OPTION_NAMES.filter(name => document.getElementById(name).checked);
+    queue.push({ file, job, options });
   }
   runQueue();
 }
@@ -166,19 +183,19 @@ async function runQueue() {
   if (running) return;
   running = true;
   while (queue.length) {
-    const { file, job, attributes } = queue.shift();
-    try { showResult(job, await upload(file, job, attributes)); }
+    const { file, job, options } = queue.shift();
+    try { showResult(job, await upload(file, job, options)); }
     catch (err) { fail(job, err.message); }
   }
   running = false;
 }
 
-function upload(file, job, attributes) {
+function upload(file, job, options) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const form = new FormData();
     form.append('file', file);
-    if (attributes) form.append('attributes', '1');
+    for (const name of options) form.append(name, '1');
     xhr.open('POST', 'convert.php');
     xhr.upload.onprogress = e => {
       if (!e.lengthComputable) return;
@@ -261,9 +278,16 @@ function showResult(job, data) {
 
   const actions = document.createElement('div');
   actions.className = 'job-actions';
+  if (data.xlsx) {
+    const xlsx = document.createElement('a');
+    xlsx.className = 'btn'; xlsx.href = `${base}&xlsx=1`;
+    xlsx.textContent = `Download as Excel (.xlsx) · ${fmtSize(data.xlsx.size)}`;
+    actions.append(xlsx);
+  }
   if (data.files.length > 1 && ZIP_AVAILABLE) {
     const all = document.createElement('a');
-    all.className = 'btn'; all.href = `${base}&all=1`; all.textContent = 'Download all (.zip)';
+    all.className = data.xlsx ? 'btn secondary' : 'btn';
+    all.href = `${base}&all=1`; all.textContent = 'Download all CSVs (.zip)';
     actions.append(all);
   }
   const del = document.createElement('button');
@@ -274,6 +298,17 @@ function showResult(job, data) {
   };
   actions.append(del);
   job.el.append(actions);
+
+  for (const message of data.warnings || []) {
+    const p = document.createElement('p');
+    p.className = 'warn'; p.textContent = message;
+    job.el.append(p);
+  }
+  const expires = new Date(Date.now() + data.expires_in_minutes * 60000);
+  const note = document.createElement('p');
+  note.className = 'warn expiry';
+  note.textContent = `Available to download until ${expires.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`;
+  job.el.append(note);
 }
 
 function renderPreview(file) {

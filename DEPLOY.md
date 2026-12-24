@@ -22,10 +22,11 @@ To use it on your own computer instead, you don't need any of this. See
 - **Use HTTPS.** The password is sent with every request. Container hosts
   usually provide HTTPS automatically. On your own server, add it (for
   example with Certbot).
-- **Think about the data.** Uploaded files and the CSVs made from them are
-  stored on the server, in its temp folder, for up to an hour (or until the
-  user clicks **Delete files**). If the files are sensitive, host the
-  converter somewhere your organization is allowed to keep that data.
+- **Think about the data.** Uploaded XML is deleted as soon as it's
+  converted, but the converted files stay on the server for a while so they
+  can be downloaded (an hour by default). If the files are sensitive, host the
+  converter somewhere your organization is allowed to keep that data, and
+  consider a shorter [retention period](#data-retention).
 - **Run one instance.** Converted files are kept on the server that made them.
   If your host runs several copies of the app behind a load balancer, a
   download can land on a different copy and fail with "This download has
@@ -38,8 +39,26 @@ To use it on your own computer instead, you don't need any of this. See
 |-----------------|-----------|----------------------------------------------------------|
 | `APP_PASSWORD`  | (none)    | Password visitors must enter                             |
 | `PUBLIC_ACCESS` | `false`   | Set to `true` to allow anyone without a password         |
+| `RETENTION_MINUTES` | `60`  | How long converted files are kept, 1 to 1440 minutes (see [Data retention](#data-retention)) |
 | `MAX_UPLOAD`    | `1G`      | Largest XML file accepted (Docker only; see below for PHP hosting) |
 | `PORT`          | `8080`    | Port to listen on (Docker only; most hosts set it for you) |
+
+### Data retention
+
+- **Uploaded XML is never kept.** It's deleted the moment conversion
+  finishes, whether it succeeded or not.
+- **Converted files** (CSVs, Excel workbook, zip) are deleted
+  `RETENTION_MINUTES` after the conversion, 60 by default. After that they
+  can't be downloaded, even if the cleanup hasn't run yet. The page tells each
+  user the time their files are available until.
+- **Users can delete their files early** with the **Delete files** button.
+- **Cleanup runs** whenever anyone uses the site. The Docker image also runs
+  it every minute. On PHP hosting, schedule `bin/cleanup.php` (see
+  [step 5](#option-2-php-hosting)) so files are deleted on time even when
+  nobody visits.
+
+For a public converter, a short period such as `RETENTION_MINUTES=15` keeps as
+little data as possible while still giving people time to download.
 
 ## Option 1: Docker
 
@@ -101,6 +120,15 @@ always present. The `zip` extension is optional. Without it, the
    `web/.htaccess` (Apache with PHP as a module) raise PHP's upload limit to
    1 GB. Your host may cap it lower. The page shows the limit that actually
    applies ("Up to … per file").
+5. **Schedule the cleanup.** Add a cron job (most control panels have a
+   "Cron Jobs" page) that deletes expired files every five minutes:
+
+   ```
+   */5 * * * * php /path/to/project/bin/cleanup.php
+   ```
+
+   If you set `RETENTION_MINUTES` as an environment variable rather than in
+   `config.php`, set it for the cron job too.
 
 ### nginx
 

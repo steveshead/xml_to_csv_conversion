@@ -2,6 +2,7 @@
 /**
  * GET ?id=<job>&file=<name.csv>  -> download one CSV
  * GET ?id=<job>&all=1            -> download every CSV in the job as a .zip
+ * GET ?id=<job>&xlsx=1           -> download the Excel workbook
  * POST ?id=<job>&delete=1        -> delete the job's files now
  */
 
@@ -38,6 +39,15 @@ if (isset($_GET['all'])) {
     }
     $zipName = preg_replace('/\.[^.]+\.csv$/', '', basename($csvs[0] ?? 'converted')) . '.csv.zip';
     sendFile($zipPath, $zipName, 'application/zip');
+}
+
+if (isset($_GET['xlsx'])) {
+    $workbooks = glob($dir . '/*.xlsx') ?: [];
+    if (empty($workbooks)) {
+        http_response_code(404);
+        exit('There is no Excel file for this conversion.');
+    }
+    sendFile($workbooks[0], basename($workbooks[0]), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }
 
 $name = basename($_GET['file'] ?? '');

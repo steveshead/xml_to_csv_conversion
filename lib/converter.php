@@ -4,48 +4,83 @@
  * (xml_to_csv_conversion.php) and the web interface (web/).
  *
  * Each repeating record element in the XML becomes its own CSV, since
- * different record types typically have different field sets.
+ * different record types typically have different field sets. Optionally,
+ * an Excel workbook is written too, with one sheet per record type.
  */
+
+require_once __DIR__ . '/xlsx.php';
+
+/**
+ * Escape character for fputcsv/fgetcsv. An empty string turns PHP's
+ * non-standard backslash escaping off, so output follows RFC 4180 (quotes
+ * inside values are doubled, nothing else). PHP before 7.4 doesn't accept an
+ * empty string; there, NUL has the same effect, since it can't occur in XML.
+ */
+const CSV_ESCAPE = PHP_VERSION_ID >= 70400 ? '' : "\0";
 
 /**
  * Converts one XML file. Writes <base>.<tag>.csv into $outputDir for each
- * detected record tag and returns [tag => ['path' => ..., 'count' => ...]].
- * Returns an empty array if the file has no repeating records.
+ * detected record tag and returns:
  *
- * With $includeAttributes, XML attributes become columns too: the record
- * element's own attributes as "@name", and a field's attributes as
- * "field@name". Namespace declarations (xmlns) are always skipped.
+ *   [
+ *     'tables'   => [tag => ['path' => ..., 'count' => ...]],
+ *     'xlsx'     => path of the workbook, or null,
+ *     'warnings' => [message, ...],
+ *   ]
+ *
+ * 'tables' is empty if the file has no repeating records.
+ *
+ * Options (all off by default):
+ *   attributes        Export XML attributes as columns: the record element's
+ *                     own as "@name", a field's as "field@name".
+ *                     Namespace declarations (xmlns) are always skipped.
+ *   nested            Give each nested element its own column, named by its
+ *                     path ("address/street"), instead of joining its text
+ *                     into the record's direct child that contains it.
+ *   protect_formulas  Prefix values that a spreadsheet would run as a
+ *                     formula (starting with = + - @, tab or carriage return,
+ *                     other than plain numbers) with an apostrophe in CSVs.
+ *   xlsx              Also write <base>.xlsx. Requires the zip extension.
  *
  * @throws RuntimeException if the XML is malformed or output can't be written.
  */
-function convertXmlToCsv(
-    string $inputPath,
-    string $outputDir,
-    ?string $baseName = null,
-    bool $includeAttributes = false
-): array {
+function convertXml(string $inputPath, string $outputDir, ?string $baseName = null, array $options = []): array
+{
+    $options += ['attributes' => false, 'nested' => false, 'protect_formulas' => false, 'xlsx' => false];
+    $result = ['tables' => [], 'xlsx' => null, 'warnings' => []];
+
     $recordTags = detectRecordTags($inputPath);
     if (empty($recordTags)) {
-        return [];
+        return $result;
+    }
+
+    if ($options['xlsx'] && !class_exists('ZipArchive')) {
+        throw new RuntimeException("Excel output needs PHP's zip extension, which isn't enabled.");
     }
 
     $base = $baseName ?? pathinfo($inputPath, PATHINFO_FILENAME);
+    $outputDir = rtrim($outputDir, '/');
     $outputs = [];
     foreach ($recordTags as $tag) {
         // Tags can contain characters like ':' (namespaces) that aren't
         // safe in file names.
         $safeTag = preg_replace('/[^A-Za-z0-9._-]/', '_', $tag);
-        $outputs[$tag] = rtrim($outputDir, '/') . "/{$base}.{$safeTag}.csv";
+        $outputs[$tag] = "{$outputDir}/{$base}.{$safeTag}.csv";
     }
 
     // Pass 1: discover each record type's full set of field names, in
     // first-seen order, so the CSV header covers every column even when
-    // individual records omit optional fields.
+    // individual records omit optional fields. For Excel, also note which
+    // columns hold only plain numbers.
     $fields = array_fill_keys($recordTags, []);
+    $notNumeric = array_fill_keys($recordTags, []);
 
-    streamRecords($inputPath, $recordTags, $includeAttributes, function (string $tag, array $record) use (&$fields) {
-        foreach (array_keys($record) as $field) {
+    streamRecords($inputPath, $recordTags, $options, function (string $tag, array $record) use (&$fields, &$notNumeric, $options) {
+        foreach ($record as $field => $value) {
             $fields[$tag][$field] = true;
+            if ($options['xlsx'] && $value !== '' && !isPlainNumber($value)) {
+                $notNumeric[$tag][$field] = true;
+            }
         }
     });
 
@@ -53,43 +88,80 @@ function convertXmlToCsv(
         $fields[$tag] = array_keys($fieldSet);
     }
 
-    // Pass 2: stream again, writing each record as a CSV row now that the
-    // headers are known.
+    // Pass 2: stream again, writing each record as a CSV row (and Excel row)
+    // now that the headers are known.
     $handles = [];
-    foreach ($outputs as $tag => $path) {
-        $fh = @fopen($path, 'w');
-        if ($fh === false) {
-            foreach ($handles as $open) {
-                fclose($open);
-            }
-            throw new RuntimeException("Could not open output file for writing: $path");
-        }
-        fputcsv($fh, $fields[$tag], ',', '"', '\\');
-        $handles[$tag] = $fh;
-    }
-
+    $xlsx = null;
+    $sheets = [];
     $counts = array_fill_keys($recordTags, 0);
 
     try {
-        streamRecords($inputPath, $recordTags, $includeAttributes, function (string $tag, array $record) use ($fields, $handles, &$counts) {
+        foreach ($outputs as $tag => $path) {
+            $fh = @fopen($path, 'w');
+            if ($fh === false) {
+                throw new RuntimeException("Could not open output file for writing: $path");
+            }
+            $handles[$tag] = $fh;
+            fputcsv($fh, $fields[$tag], ',', '"', CSV_ESCAPE);
+        }
+
+        if ($options['xlsx']) {
+            $xlsx = new XlsxWriter("{$outputDir}/{$base}.xlsx");
+            foreach ($recordTags as $tag) {
+                $numeric = [];
+                foreach ($fields[$tag] as $i => $field) {
+                    $numeric[$i] = !isset($notNumeric[$tag][$field]);
+                }
+                $sheets[$tag] = $xlsx->addSheet($tag, $fields[$tag], $numeric);
+            }
+        }
+
+        streamRecords($inputPath, $recordTags, $options, function (string $tag, array $record) use ($fields, $handles, &$counts, &$xlsx, $sheets, $options, &$result) {
             $row = [];
             foreach ($fields[$tag] as $field) {
                 $row[] = $record[$field] ?? '';
             }
-            fputcsv($handles[$tag], $row, ',', '"', '\\');
+
+            if ($xlsx !== null) {
+                try {
+                    $xlsx->addRow($sheets[$tag], $row);
+                } catch (OverflowException $e) {
+                    // Too big for Excel: carry on with the CSVs alone.
+                    $xlsx->discard();
+                    $xlsx = null;
+                    $result['warnings'][] = $e->getMessage() . ' The Excel file was skipped; the CSVs are complete.';
+                }
+            }
+
+            if ($options['protect_formulas']) {
+                $row = array_map('protectFormula', $row);
+            }
+            fputcsv($handles[$tag], $row, ',', '"', CSV_ESCAPE);
             $counts[$tag]++;
         });
+
+        if ($xlsx !== null) {
+            $xlsx->close();
+            $result['xlsx'] = $xlsx->path();
+            foreach ($xlsx->warnings() as $warning) {
+                $result['warnings'][] = $warning;
+            }
+        }
+    } catch (Exception $e) {
+        if ($xlsx !== null) {
+            $xlsx->discard();
+        }
+        throw $e;
     } finally {
         foreach ($handles as $fh) {
             fclose($fh);
         }
     }
 
-    $results = [];
     foreach ($counts as $tag => $count) {
-        $results[$tag] = ['path' => $outputs[$tag], 'count' => $count];
+        $result['tables'][$tag] = ['path' => $outputs[$tag], 'count' => $count];
     }
-    return $results;
+    return $result;
 }
 
 /**
@@ -162,33 +234,39 @@ function detectRecordTags(string $inputPath): array
 
 /**
  * Streams the file and calls $onRecord($tag, $fields) for each record
- * element, where $fields is its direct child elements as a flat
- * [name => text] map. A record that contains another record element (a tag
- * nested inside itself) is skipped, so only the innermost level is reported.
+ * element, where $fields is a flat [column => text] map. A record that
+ * contains another record element (a tag nested inside itself) is skipped,
+ * so only the innermost level is reported.
  *
- * With $includeAttributes, attributes are added to $fields as described in
- * convertXmlToCsv().
+ * Columns are the record's direct child elements. With the 'nested' option,
+ * each element below the record that holds text, or is empty, gets its own
+ * column named by its path instead ("address/street"); without it, text in
+ * deeper elements is joined into the direct child that contains it.
+ * Attributes are added as described in convertXml().
  *
  * @throws RuntimeException if the XML is malformed.
  */
-function streamRecords(string $inputPath, array $recordTags, bool $includeAttributes, callable $onRecord)
+function streamRecords(string $inputPath, array $recordTags, array $options, callable $onRecord)
 {
     $isRecord = array_fill_keys($recordTags, true);
+    $withAttributes = !empty($options['attributes']);
+    $nested = !empty($options['nested']);
     $frames = [];
 
     $reader = openXml($inputPath);
 
     while ($reader->read()) {
         $top = count($frames) - 1;
+        $type = $reader->nodeType;
 
-        if ($reader->nodeType === XMLReader::ELEMENT) {
+        if ($type === XMLReader::ELEMENT) {
             $name = $reader->name;
 
             if (isset($isRecord[$name])) {
                 if ($top >= 0) {
                     $frames[$top]['hasNestedRecord'] = true;
                 }
-                $recordFields = $includeAttributes ? readAttributes($reader, '@') : [];
+                $recordFields = $withAttributes ? readAttributes($reader, '@') : [];
                 if ($reader->isEmptyElement) {
                     $onRecord($name, $recordFields);
                 } else {
@@ -196,34 +274,76 @@ function streamRecords(string $inputPath, array $recordTags, bool $includeAttrib
                         'tag' => $name,
                         'depth' => $reader->depth,
                         'fields' => $recordFields,
-                        'currentField' => null,
+                        'current' => null,    // column that receives text
+                        'open' => [],         // nested mode: open elements below the record
                         'hasNestedRecord' => false,
                     ];
                 }
-            } elseif ($top >= 0 && $reader->depth === $frames[$top]['depth'] + 1) {
-                $frames[$top]['currentField'] = $name;
-                $frames[$top]['fields'][$name] = $frames[$top]['fields'][$name] ?? '';
-                if ($includeAttributes) {
+                continue;
+            }
+            if ($top < 0) {
+                continue;
+            }
+            $frame = &$frames[$top];
+
+            if ($nested) {
+                $parent = count($frame['open']) - 1;
+                $column = $parent >= 0 ? $frame['open'][$parent]['column'] . '/' . $name : $name;
+                if ($parent >= 0) {
+                    $frame['open'][$parent]['hasChild'] = true;
+                }
+                if ($withAttributes) {
+                    appendFields($frame['fields'], readAttributes($reader, $column . '@'));
+                }
+                if ($reader->isEmptyElement) {
+                    $frame['fields'][$column] = $frame['fields'][$column] ?? '';
+                } else {
+                    $frame['open'][] = ['column' => $column, 'hasChild' => false];
+                    $frame['current'] = $column;
+                }
+            } elseif ($reader->depth === $frame['depth'] + 1) {
+                $frame['current'] = $name;
+                $frame['fields'][$name] = $frame['fields'][$name] ?? '';
+                if ($withAttributes) {
                     // A field repeated within one record has its values
                     // joined, the same as its text.
-                    foreach (readAttributes($reader, $name . '@') as $column => $value) {
-                        $frames[$top]['fields'][$column] = ($frames[$top]['fields'][$column] ?? '') . $value;
-                    }
+                    appendFields($frame['fields'], readAttributes($reader, $name . '@'));
                 }
             }
-        } elseif ($reader->nodeType === XMLReader::TEXT || $reader->nodeType === XMLReader::CDATA) {
-            if ($top >= 0 && $frames[$top]['currentField'] !== null) {
-                $frames[$top]['fields'][$frames[$top]['currentField']] .= $reader->value;
+            unset($frame);
+        } elseif ($type === XMLReader::TEXT || $type === XMLReader::CDATA) {
+            if ($top >= 0 && $frames[$top]['current'] !== null) {
+                $column = $frames[$top]['current'];
+                $frames[$top]['fields'][$column] = ($frames[$top]['fields'][$column] ?? '') . $reader->value;
             }
-        } elseif ($reader->nodeType === XMLReader::END_ELEMENT
-            && $top >= 0 && $reader->depth === $frames[$top]['depth']) {
-            $frame = array_pop($frames);
-            if (!$frame['hasNestedRecord']) {
-                $onRecord($frame['tag'], $frame['fields']);
+        } elseif ($type === XMLReader::END_ELEMENT && $top >= 0) {
+            if ($reader->depth === $frames[$top]['depth']) {
+                $frame = array_pop($frames);
+                if (!$frame['hasNestedRecord']) {
+                    $onRecord($frame['tag'], $frame['fields']);
+                }
+            } elseif ($nested) {
+                // Leaving an element below the record: an element with no
+                // child elements is a leaf and always gets a column, even
+                // when empty. Text after it belongs to its parent again.
+                $closed = array_pop($frames[$top]['open']);
+                if ($closed !== null && !$closed['hasChild']) {
+                    $frames[$top]['fields'][$closed['column']] = $frames[$top]['fields'][$closed['column']] ?? '';
+                }
+                $parent = count($frames[$top]['open']) - 1;
+                $frames[$top]['current'] = $parent >= 0 ? $frames[$top]['open'][$parent]['column'] : null;
             }
         }
     }
     closeXml($reader);
+}
+
+/** Adds $new to $fields, joining onto any value already there. */
+function appendFields(array &$fields, array $new)
+{
+    foreach ($new as $column => $value) {
+        $fields[$column] = ($fields[$column] ?? '') . $value;
+    }
 }
 
 /**
@@ -243,6 +363,34 @@ function readAttributes(XMLReader $reader, string $prefix): array
         $reader->moveToElement();
     }
     return $attributes;
+}
+
+/**
+ * True for a plain decimal number that a spreadsheet can store exactly:
+ * optional minus sign, no leading zeros (so IDs like 012345 stay text), and
+ * at most 15 significant digits.
+ */
+function isPlainNumber(string $value): bool
+{
+    if (!preg_match('/^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/', $value)) {
+        return false;
+    }
+    $digits = ltrim(str_replace(['-', '.'], '', $value), '0');
+    return strlen($digits) <= 15;
+}
+
+/**
+ * Prefixes a value that a spreadsheet would treat as a formula with an
+ * apostrophe, which spreadsheets show as plain text. Plain numbers such as
+ * -12.50 or +5 are left alone.
+ */
+function protectFormula(string $value): string
+{
+    if ($value !== '' && strpos("=+-@\t\r", $value[0]) !== false
+        && !preg_match('/^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)$/', $value)) {
+        return "'" . $value;
+    }
+    return $value;
 }
 
 /**

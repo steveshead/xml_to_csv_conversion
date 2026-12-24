@@ -14,4 +14,8 @@ return [
 
     // Set to true to let anyone use the converter without a password.
     'public_access' => false,
+
+    // Minutes to keep converted files before deleting them (1 to 1440).
+    // Uploaded XML is always deleted as soon as it's converted.
+    'retention_minutes' => 60,
 ];

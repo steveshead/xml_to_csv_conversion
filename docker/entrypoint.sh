@@ -18,4 +18,12 @@ if [ "$public" -eq 1 ] && [ -z "$APP_PASSWORD" ]; then
   echo "WARNING: PUBLIC_ACCESS=true and no APP_PASSWORD: anyone who finds this address can use it." >&2
 fi
 
+# Delete expired converted files every minute, even when nobody visits.
+(
+  while :; do
+    php /var/www/app/bin/cleanup.php || true
+    sleep 60
+  done
+) &
+
 exec "$@"

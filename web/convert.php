@@ -1,10 +1,17 @@
 <?php
 /**
- * POST one XML file as multipart field "file", plus "attributes=1" to export
- * XML attributes as columns. Converts it and responds with JSON describing
- * the generated CSVs, including the first few rows of each for previewing:
- *   { id, source, files: [{ name, tag, count, size, preview: [[...], ...] }] }
- * preview[0] is the header row.
+ * POST one XML file as multipart field "file". Optional fields, each "1" to
+ * turn on: "attributes", "nested", "protect_formulas" (see convertXml()).
+ *
+ * Converts it and responds with JSON describing the generated files,
+ * including the first few rows of each CSV for previewing:
+ *   { id, source, files: [{ name, tag, count, size, preview: [[...], ...] }],
+ *     xlsx: { name, size } | null, warnings: [...], expires_in_minutes }
+ * preview[0] is the header row. An Excel workbook is made whenever PHP's
+ * zip extension is available.
+ *
+ * The uploaded XML is deleted as soon as conversion finishes, successful or
+ * not. The converted files are deleted after the retention period.
  */
 
 require __DIR__ . '/bootstrap.php';
@@ -41,42 +48,64 @@ if ($upload['error'] !== UPLOAD_ERR_OK) {
 $originalName = basename($upload['name']);
 $base = preg_replace('/[^A-Za-z0-9._-]/', '_', pathinfo($originalName, PATHINFO_FILENAME)) ?: 'converted';
 
-[$id, $dir] = createJob();
+$options = [
+    'attributes'       => !empty($_POST['attributes']),
+    'nested'           => !empty($_POST['nested']),
+    'protect_formulas' => !empty($_POST['protect_formulas']),
+    'xlsx'             => class_exists('ZipArchive'),
+];
 
+$dir = null;
+$error = null;
 try {
     set_time_limit(0);
-    $results = convertXmlToCsv($upload['tmp_name'], $dir, $base, !empty($_POST['attributes']));
+    list($id, $dir) = createJob();
+    $result = convertXml($upload['tmp_name'], $dir, $base, $options);
+    if (empty($result['tables'])) {
+        $error = 'No repeating records were found in this XML, so there was nothing to convert.';
+    }
 } catch (RuntimeException $e) {
-    deleteDir($dir);
-    jsonResponse(['error' => $e->getMessage()], 422);
-} finally {
-    @unlink($upload['tmp_name']);
+    $error = $e->getMessage();
 }
 
-if (empty($results)) {
-    deleteDir($dir);
-    jsonResponse(['error' => 'No repeating records were found in this XML, so there was nothing to convert.'], 422);
+// Never keep the uploaded XML. (PHP would also remove it when the request
+// ends, but there's no reason to wait.)
+@unlink($upload['tmp_name']);
+
+if ($error !== null) {
+    if ($dir !== null) {
+        deleteDir($dir);
+    }
+    jsonResponse(['error' => $error], 422);
 }
 
 $files = [];
-foreach ($results as $tag => $result) {
+foreach ($result['tables'] as $tag => $table) {
     $files[] = [
-        'name'    => basename($result['path']),
+        'name'    => basename($table['path']),
         'tag'     => $tag,
-        'count'   => $result['count'],
-        'size'    => filesize($result['path']),
-        'preview' => readPreview($result['path'], PREVIEW_ROWS + 1),
+        'count'   => $table['count'],
+        'size'    => filesize($table['path']),
+        'preview' => readPreview($table['path'], PREVIEW_ROWS + 1),
     ];
 }
 
-jsonResponse(['id' => $id, 'source' => $originalName, 'files' => $files]);
+jsonResponse([
+    'id'                 => $id,
+    'source'             => $originalName,
+    'files'              => $files,
+    'xlsx'               => $result['xlsx'] === null ? null
+        : ['name' => basename($result['xlsx']), 'size' => filesize($result['xlsx'])],
+    'warnings'           => $result['warnings'],
+    'expires_in_minutes' => appConfig()['retention_minutes'],
+]);
 
 /** Returns the first $lines rows of a CSV (header included). */
 function readPreview(string $path, int $lines): array
 {
     $rows = [];
     $fh = fopen($path, 'r');
-    while (count($rows) < $lines && ($row = fgetcsv($fh, 0, ',', '"', '\\')) !== false) {
+    while (count($rows) < $lines && ($row = fgetcsv($fh, 0, ',', '"', CSV_ESCAPE)) !== false) {
         $rows[] = $row;
     }
     fclose($fh);

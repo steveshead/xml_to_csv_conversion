@@ -10,30 +10,49 @@
  * level is used: a repeating container around other records is ignored.
  *
  * Usage:
- *   php xml_to_csv_conversion.php                   # convert every *.xml next to this script
- *   php xml_to_csv_conversion.php <input.xml>        # convert one file
- *   php xml_to_csv_conversion.php <input_dir>        # convert every *.xml in a directory
- *   php xml_to_csv_conversion.php <input> <out_dir>  # write CSVs into out_dir instead
+ *   php xml_to_csv_conversion.php [options] [input.xml | input_dir] [out_dir]
  *
- * Add --attributes (or -a) anywhere to also export XML attributes as
- * columns: "@name" for the record's own attributes, "field@name" for a
- * field's attributes.
- *
- * Output: one CSV per detected record tag, named <input>.<tag>.csv,
- * written next to each input file unless <out_dir> is given.
+ * With no input, converts every *.xml next to this script. Output: one CSV
+ * per record tag, named <input>.<tag>.csv, written next to each input file
+ * unless <out_dir> is given. Run with --help to list the options.
  *
  * For a drag-and-drop browser interface instead, run ./serve.sh.
  */
 
 require __DIR__ . '/lib/converter.php';
 
-$includeAttributes = false;
+const USAGE = <<<'TXT'
+Usage: php xml_to_csv_conversion.php [options] [input.xml | input_dir] [out_dir]
+
+Converts each repeating record type in the XML to its own CSV, named
+<input>.<tag>.csv. With no input, converts every *.xml next to this script.
+CSVs are written next to each input file unless out_dir is given.
+
+Options:
+  -a, --attributes      Also export XML attributes as columns ("@id", "title@lang")
+  -n, --nested          Give nested elements their own columns ("address/street")
+  -x, --xlsx            Also write an Excel workbook, <input>.xlsx, with one sheet
+                        per record type; values like 012345 keep their leading zeros
+  -p, --protect-formulas
+                        Put an apostrophe before CSV values that a spreadsheet
+                        would run as a formula (starting with = + - @)
+  -h, --help            Show this help
+
+TXT;
+
+$flags = [
+    '-a' => 'attributes', '--attributes' => 'attributes',
+    '-n' => 'nested', '--nested' => 'nested',
+    '-x' => 'xlsx', '--xlsx' => 'xlsx',
+    '-p' => 'protect_formulas', '--protect-formulas' => 'protect_formulas',
+];
+$options = [];
 $args = [];
 foreach (array_slice($argv, 1) as $arg) {
-    if ($arg === '--attributes' || $arg === '-a') {
-        $includeAttributes = true;
+    if (isset($flags[$arg])) {
+        $options[$flags[$arg]] = true;
     } elseif ($arg === '--help' || $arg === '-h') {
-        echo "Usage: php xml_to_csv_conversion.php [--attributes] [input.xml|input_dir] [out_dir]\n";
+        echo USAGE;
         exit(0);
     } elseif (strlen($arg) > 1 && $arg[0] === '-') {
         fwrite(STDERR, "Unknown option: $arg (try --help)\n");
@@ -64,19 +83,25 @@ $failed = false;
 foreach ($inputs as $inputPath) {
     echo "Converting $inputPath\n";
     try {
-        $results = convertXmlToCsv($inputPath, $outputDirArg ?? dirname($inputPath), null, $includeAttributes);
+        $result = convertXml($inputPath, $outputDirArg ?? dirname($inputPath), null, $options);
     } catch (RuntimeException $e) {
         fwrite(STDERR, "  " . $e->getMessage() . "\n");
         $failed = true;
         continue;
     }
 
-    if (empty($results)) {
+    if (empty($result['tables'])) {
         echo "  No repeating record elements found, skipping.\n";
         continue;
     }
-    foreach ($results as $tag => $result) {
-        echo "  $tag records written: {$result['count']} -> {$result['path']}\n";
+    foreach ($result['tables'] as $tag => $table) {
+        echo "  $tag records written: {$table['count']} -> {$table['path']}\n";
+    }
+    if ($result['xlsx'] !== null) {
+        echo "  Excel workbook -> {$result['xlsx']}\n";
+    }
+    foreach ($result['warnings'] as $warning) {
+        fwrite(STDERR, "  Warning: $warning\n");
     }
 }
 

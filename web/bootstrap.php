@@ -1,11 +1,7 @@
 <?php
 /**
- * Shared setup for every web page and endpoint: configuration, access
- * control, security headers, and job storage.
- *
- * Each upload becomes a "job": a random-ID directory under the system temp
- * dir holding the generated CSVs. Jobs are deleted after JOB_TTL_SECONDS,
- * since the output may contain sensitive data.
+ * Shared setup for every web page and endpoint: access control, security
+ * headers, and cleanup of expired converted files (see lib/app.php).
  *
  * Access: if a password is configured, every request must supply it (HTTP
  * Basic auth; any username). Without one, only requests from this machine
@@ -13,46 +9,11 @@
  */
 
 require __DIR__ . '/../lib/converter.php';
-
-const JOB_TTL_SECONDS = 3600;
+require __DIR__ . '/../lib/app.php';
 
 sendSecurityHeaders();
 enforceAccess();
 cleanupOldJobs();
-
-/**
- * Settings come from environment variables, or from config.php in the
- * project root for hosts where environment variables are awkward to set.
- * Environment variables win.
- */
-function appConfig(): array
-{
-    static $config = null;
-    if ($config !== null) {
-        return $config;
-    }
-
-    $file = __DIR__ . '/../config.php';
-    $fromFile = is_file($file) ? (array)(require $file) : [];
-
-    $password = envValue('APP_PASSWORD');
-    $public = envValue('PUBLIC_ACCESS');
-
-    $config = [
-        'password'      => (string)($password ?? ($fromFile['password'] ?? '')),
-        'public_access' => filter_var($public ?? ($fromFile['public_access'] ?? false), FILTER_VALIDATE_BOOLEAN),
-    ];
-    return $config;
-}
-
-function envValue(string $name): ?string
-{
-    $value = getenv($name);
-    if ($value === false && isset($_SERVER[$name])) {
-        $value = $_SERVER[$name];
-    }
-    return ($value === false || $value === '') ? null : (string)$value;
-}
 
 function enforceAccess(): void
 {
@@ -131,51 +92,6 @@ function sendSecurityHeaders(): void
     header('Referrer-Policy: no-referrer');
     header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; "
         . "style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'");
-}
-
-function jobsRoot(): string
-{
-    $root = sys_get_temp_dir() . '/xml-to-csv-jobs';
-    if (!is_dir($root)) {
-        mkdir($root, 0700, true);
-    }
-    return $root;
-}
-
-/** Returns the job directory for a valid ID, or null. */
-function jobDir(string $id): ?string
-{
-    if (!preg_match('/^[a-f0-9]{32}$/', $id)) {
-        return null;
-    }
-    $dir = jobsRoot() . '/' . $id;
-    return is_dir($dir) ? $dir : null;
-}
-
-function createJob(): array
-{
-    $id = bin2hex(random_bytes(16));
-    $dir = jobsRoot() . '/' . $id;
-    mkdir($dir, 0700);
-    return [$id, $dir];
-}
-
-function deleteDir(string $dir): void
-{
-    foreach (glob($dir . '/*') ?: [] as $file) {
-        is_dir($file) ? deleteDir($file) : unlink($file);
-    }
-    @rmdir($dir);
-}
-
-/** Runs on every request, so old files go even on a quiet server. */
-function cleanupOldJobs(): void
-{
-    foreach (glob(jobsRoot() . '/*', GLOB_ONLYDIR) ?: [] as $dir) {
-        if (filemtime($dir) < time() - JOB_TTL_SECONDS) {
-            deleteDir($dir);
-        }
-    }
 }
 
 function jsonResponse(array $data, int $status = 200)

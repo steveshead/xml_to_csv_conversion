@@ -8,6 +8,7 @@
 #   PUBLIC_ACCESS  set to true to allow anyone without a password
 #   PORT           port to listen on (default 8080; most hosts set this for you)
 #   MAX_UPLOAD     largest XML file accepted (default 1G)
+#   RETENTION_MINUTES  how long converted files are kept (default 60)
 FROM php:8.3-apache
 
 # The zip extension powers "Download all (.zip)". XMLReader is built in.
@@ -35,6 +36,7 @@ COPY docker/apache.conf /etc/apache2/conf-available/xml-to-csv.conf
 RUN a2enconf xml-to-csv
 COPY docker/entrypoint.sh /usr/local/bin/xml-to-csv-entrypoint
 COPY lib /var/www/app/lib
+COPY bin /var/www/app/bin
 COPY web /var/www/app/web
 RUN chmod +x /usr/local/bin/xml-to-csv-entrypoint
 

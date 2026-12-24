@@ -41,6 +41,44 @@ jobs:
           php xml_to_csv_conversion.php --attributes "$out/attrs.xml"
           printf '@id,title,title@lang\n1,Dune,en\n2,Emma,en\n' | diff - "$out/attrs.book.csv"
 
+      - name: CSV output follows RFC 4180
+        run: |
+          out=$(mktemp -d)
+          printf '<r><i><v>a\\"b</v></i><i><v>c</v></i></r>' > "$out/q.xml"
+          cat "$out/q.xml"; echo
+          php xml_to_csv_conversion.php "$out/q.xml"
+          printf 'v\n"a\\""b"\nc\n' | diff - "$out/q.i.csv"
+
+      - name: Nested columns and formula protection
+        run: |
+          out=$(mktemp -d)
+          printf '<people><person><name>=HYPERLINK(1)</name><address><street>1 Main St</street><city>Leeds</city></address><bal>-12.50</bal></person><person><name>Ben</name><address><street>2 High St</street><city/></address><bal>3</bal></person></people>' > "$out/p.xml"
+          php xml_to_csv_conversion.php --nested --protect-formulas "$out/p.xml"
+          printf "name,address/street,address/city,bal\n'=HYPERLINK(1),\"1 Main St\",Leeds,-12.50\nBen,\"2 High St\",,3\n" | diff - "$out/p.person.csv"
+
+      - name: Excel workbook is valid and keeps leading zeros
+        run: |
+          pip install --quiet openpyxl
+          out=$(mktemp -d)
+          printf '<accounts><acct><id>012345</id><amount>10.50</amount><note>=SUM(A1)</note></acct><acct><id>678901</id><amount>-3</amount><note>ok</note></acct></accounts>' > "$out/a.xml"
+          php xml_to_csv_conversion.php --xlsx "$out/a.xml"
+          python3 - "$out/a.xlsx" <<'PY'
+          import sys, openpyxl
+          ws = openpyxl.load_workbook(sys.argv[1])['acct']
+          rows = [[c.value for c in r] for r in ws.iter_rows()]
+          print(rows)
+          assert rows == [['id', 'amount', 'note'], ['012345', 10.5, '=SUM(A1)'], ['678901', -3, 'ok']], rows
+          assert ws['C2'].data_type == 's', 'formula-like text must be stored as text'
+          assert ws.freeze_panes == 'A2'
+          PY
+
+      - name: Expired converted files are cleaned up
+        run: |
+          php -r 'require "lib/app.php"; list($id, $dir) = createJob(); file_put_contents("$dir/.created", time() - 7200); echo $dir;' > /tmp/job
+          test -d "$(cat /tmp/job)"
+          php bin/cleanup.php --verbose
+          test ! -e "$(cat /tmp/job)"
+
       - name: Command line rejects invalid XML
         run: |
           printf '<a><b>1</b><b>2' > /tmp/bad.xml
@@ -54,6 +92,8 @@ jobs:
           curl -fsS -F file=@examples/library.xml http://127.0.0.1:8080/convert.php | tee /tmp/r.json | grep -q '"library.book.csv"'
           id=$(php -r 'echo json_decode(file_get_contents("/tmp/r.json"))->id;')
           curl -fsS "http://127.0.0.1:8080/download.php?id=$id&file=library.book.csv" | head -1 | grep -qx 'title,author,year'
+          curl -fsS -o /tmp/web.xlsx "http://127.0.0.1:8080/download.php?id=$id&xlsx=1"
+          python3 -c "import openpyxl; print(openpyxl.load_workbook('/tmp/web.xlsx').sheetnames)"
           # A visitor arriving through a proxy is refused when no password is set.
           code=$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.9' http://127.0.0.1:8080/)
           test "$code" = 503
@@ -89,6 +129,8 @@ jobs:
           curl -fsS -u x:test-pw "http://127.0.0.1:8080/download.php?id=$id&file=library.member.csv" | head -1 | grep -qx 'name,joined'
           curl -fsS -u x:test-pw -o /tmp/all.zip "http://127.0.0.1:8080/download.php?id=$id&all=1"
           unzip -l /tmp/all.zip | grep -q library.book.csv
+          curl -fsS -u x:test-pw -o /tmp/lib.xlsx "http://127.0.0.1:8080/download.php?id=$id&xlsx=1"
+          unzip -l /tmp/lib.xlsx | grep -q xl/worksheets/sheet2.xml
 
       - name: Only web/ is served
         run: |
@@ -107,6 +149,19 @@ jobs:
           echo "Page shows: $shown"
           docker exec app2 php -r 'echo "upload_max_filesize=", ini_get("upload_max_filesize"), " post_max_size=", ini_get("post_max_size"), PHP_EOL;'
           test "$shown" = 'Up to 2G per file'
+
+      - name: Retention setting and cleanup loop work
+        run: |
+          docker run -d --name app3 -p 9100:8080 -e APP_PASSWORD=pw -e RETENTION_MINUTES=1 xml-to-csv
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:9100/health.php && break; sleep 1; done
+          curl -fsS -u x:pw http://127.0.0.1:9100/ | grep -q 'deleted automatically after 1 minute'
+          id=$(curl -fsS -u x:pw -F file=@examples/library.xml http://127.0.0.1:9100/convert.php | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+          docker exec app3 sh -c "ls -A /tmp/xml-to-csv-jobs/$id"
+          # Age the job past the retention period; the background loop should delete it within a minute.
+          docker exec app3 sh -c "echo $(( $(date +%s) - 120 )) > /tmp/xml-to-csv-jobs/$id/.created"
+          for i in $(seq 1 75); do docker exec app3 test -e "/tmp/xml-to-csv-jobs/$id" || break; sleep 1; done
+          if docker exec app3 test -e "/tmp/xml-to-csv-jobs/$id"; then echo "job was not cleaned up"; exit 1; fi
+          echo "cleaned up after ${i}s"
 
       - name: Container logs
         if: always()
