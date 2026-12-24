@@ -13,6 +13,8 @@ type. Use it from a drag-and-drop page in your browser or from the command line.
 
 ## Web interface
 
+<img src="docs/web-interface.png" alt="The web interface after converting examples/library.xml: a drag-and-drop area, the attributes checkbox, and the two resulting CSVs with download links and an open preview of library.book.csv" width="640">
+
 The simplest way to use it. From the project folder, run:
 
 ```sh
