@@ -96,6 +96,8 @@ jobs:
             code=$(curl -s -o /dev/null -w '%{http_code}' -u x:test-pw "http://127.0.0.1:8080/$path")
             echo "$path -> $code"; test "$code" = 404
           done
+          code=$(curl -s -o /dev/null -w '%{http_code}' -u x:test-pw http://127.0.0.1:8080/.user.ini)
+          echo ".user.ini -> $code"; test "$code" = 403
 
       - name: PORT and MAX_UPLOAD settings work
         run: |

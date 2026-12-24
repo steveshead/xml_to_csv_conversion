@@ -31,6 +31,8 @@ RUN sed -ri 's!/var/www/html!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/sites-avail
     && a2enconf servername hide-version
 
 COPY docker/php.ini /usr/local/etc/php/conf.d/xml-to-csv.ini
+COPY docker/apache.conf /etc/apache2/conf-available/xml-to-csv.conf
+RUN a2enconf xml-to-csv
 COPY docker/entrypoint.sh /usr/local/bin/xml-to-csv-entrypoint
 COPY lib /var/www/app/lib
 COPY web /var/www/app/web
