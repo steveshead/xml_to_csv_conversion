@@ -1,11 +1,15 @@
 <?php
 /**
- * POST one XML file as multipart field "file". Converts it and responds
- * with JSON describing the generated CSVs:
- *   { id, source, files: [{ name, tag, count, size }] }
+ * POST one XML file as multipart field "file", plus "attributes=1" to export
+ * XML attributes as columns. Converts it and responds with JSON describing
+ * the generated CSVs, including the first few rows of each for previewing:
+ *   { id, source, files: [{ name, tag, count, size, preview: [[...], ...] }] }
+ * preview[0] is the header row.
  */
 
 require __DIR__ . '/bootstrap.php';
+
+const PREVIEW_ROWS = 5;
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     jsonResponse(['error' => 'POST an XML file to this endpoint.'], 405);
@@ -43,7 +47,7 @@ $base = preg_replace('/[^A-Za-z0-9._-]/', '_', pathinfo($originalName, PATHINFO_
 
 try {
     set_time_limit(0);
-    $results = convertXmlToCsv($upload['tmp_name'], $dir, $base);
+    $results = convertXmlToCsv($upload['tmp_name'], $dir, $base, !empty($_POST['attributes']));
 } catch (RuntimeException $e) {
     deleteDir($dir);
     jsonResponse(['error' => $e->getMessage()], 422);
@@ -59,11 +63,24 @@ if (empty($results)) {
 $files = [];
 foreach ($results as $tag => $result) {
     $files[] = [
-        'name'  => basename($result['path']),
-        'tag'   => $tag,
-        'count' => $result['count'],
-        'size'  => filesize($result['path']),
+        'name'    => basename($result['path']),
+        'tag'     => $tag,
+        'count'   => $result['count'],
+        'size'    => filesize($result['path']),
+        'preview' => readPreview($result['path'], PREVIEW_ROWS + 1),
     ];
 }
 
 jsonResponse(['id' => $id, 'source' => $originalName, 'files' => $files]);
+
+/** Returns the first $lines rows of a CSV (header included). */
+function readPreview(string $path, int $lines): array
+{
+    $rows = [];
+    $fh = fopen($path, 'r');
+    while (count($rows) < $lines && ($row = fgetcsv($fh, 0, ',', '"', '\\')) !== false) {
+        $rows[] = $row;
+    }
+    fclose($fh);
+    return $rows;
+}

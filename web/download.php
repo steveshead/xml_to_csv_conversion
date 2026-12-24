@@ -22,6 +22,10 @@ header('X-Content-Type-Options: nosniff');
 header('Cache-Control: no-store');
 
 if (isset($_GET['all'])) {
+    if (!class_exists('ZipArchive')) {
+        http_response_code(501);
+        exit('Zip downloads need PHP\'s zip extension. Download the CSVs one at a time instead.');
+    }
     $csvs = glob($dir . '/*.csv') ?: [];
     $zipPath = $dir . '/all.zip';
     if (!is_file($zipPath)) {

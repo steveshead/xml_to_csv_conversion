@@ -12,10 +12,18 @@
  * detected record tag and returns [tag => ['path' => ..., 'count' => ...]].
  * Returns an empty array if the file has no repeating records.
  *
+ * With $includeAttributes, XML attributes become columns too: the record
+ * element's own attributes as "@name", and a field's attributes as
+ * "field@name". Namespace declarations (xmlns) are always skipped.
+ *
  * @throws RuntimeException if the XML is malformed or output can't be written.
  */
-function convertXmlToCsv(string $inputPath, string $outputDir, ?string $baseName = null): array
-{
+function convertXmlToCsv(
+    string $inputPath,
+    string $outputDir,
+    ?string $baseName = null,
+    bool $includeAttributes = false
+): array {
     $recordTags = detectRecordTags($inputPath);
     if (empty($recordTags)) {
         return [];
@@ -35,7 +43,7 @@ function convertXmlToCsv(string $inputPath, string $outputDir, ?string $baseName
     // individual records omit optional fields.
     $fields = array_fill_keys($recordTags, []);
 
-    streamRecords($inputPath, $recordTags, function (string $tag, array $record) use (&$fields) {
+    streamRecords($inputPath, $recordTags, $includeAttributes, function (string $tag, array $record) use (&$fields) {
         foreach (array_keys($record) as $field) {
             $fields[$tag][$field] = true;
         }
@@ -63,7 +71,7 @@ function convertXmlToCsv(string $inputPath, string $outputDir, ?string $baseName
     $counts = array_fill_keys($recordTags, 0);
 
     try {
-        streamRecords($inputPath, $recordTags, function (string $tag, array $record) use ($fields, $handles, &$counts) {
+        streamRecords($inputPath, $recordTags, $includeAttributes, function (string $tag, array $record) use ($fields, $handles, &$counts) {
             $row = [];
             foreach ($fields[$tag] as $field) {
                 $row[] = $record[$field] ?? '';
@@ -158,9 +166,12 @@ function detectRecordTags(string $inputPath): array
  * [name => text] map. A record that contains another record element (a tag
  * nested inside itself) is skipped, so only the innermost level is reported.
  *
+ * With $includeAttributes, attributes are added to $fields as described in
+ * convertXmlToCsv().
+ *
  * @throws RuntimeException if the XML is malformed.
  */
-function streamRecords(string $inputPath, array $recordTags, callable $onRecord)
+function streamRecords(string $inputPath, array $recordTags, bool $includeAttributes, callable $onRecord)
 {
     $isRecord = array_fill_keys($recordTags, true);
     $frames = [];
@@ -177,13 +188,14 @@ function streamRecords(string $inputPath, array $recordTags, callable $onRecord)
                 if ($top >= 0) {
                     $frames[$top]['hasNestedRecord'] = true;
                 }
+                $recordFields = $includeAttributes ? readAttributes($reader, '@') : [];
                 if ($reader->isEmptyElement) {
-                    $onRecord($name, []);
+                    $onRecord($name, $recordFields);
                 } else {
                     $frames[] = [
                         'tag' => $name,
                         'depth' => $reader->depth,
-                        'fields' => [],
+                        'fields' => $recordFields,
                         'currentField' => null,
                         'hasNestedRecord' => false,
                     ];
@@ -191,6 +203,13 @@ function streamRecords(string $inputPath, array $recordTags, callable $onRecord)
             } elseif ($top >= 0 && $reader->depth === $frames[$top]['depth'] + 1) {
                 $frames[$top]['currentField'] = $name;
                 $frames[$top]['fields'][$name] = $frames[$top]['fields'][$name] ?? '';
+                if ($includeAttributes) {
+                    // A field repeated within one record has its values
+                    // joined, the same as its text.
+                    foreach (readAttributes($reader, $name . '@') as $column => $value) {
+                        $frames[$top]['fields'][$column] = ($frames[$top]['fields'][$column] ?? '') . $value;
+                    }
+                }
             }
         } elseif ($reader->nodeType === XMLReader::TEXT || $reader->nodeType === XMLReader::CDATA) {
             if ($top >= 0 && $frames[$top]['currentField'] !== null) {
@@ -205,6 +224,25 @@ function streamRecords(string $inputPath, array $recordTags, callable $onRecord)
         }
     }
     closeXml($reader);
+}
+
+/**
+ * Returns the current element's attributes as [$prefix . name => value],
+ * skipping namespace declarations, and leaves the reader on the element.
+ */
+function readAttributes(XMLReader $reader, string $prefix): array
+{
+    $attributes = [];
+    if ($reader->hasAttributes) {
+        while ($reader->moveToNextAttribute()) {
+            if ($reader->name === 'xmlns' || $reader->prefix === 'xmlns') {
+                continue;
+            }
+            $attributes[$prefix . $reader->name] = $reader->value;
+        }
+        $reader->moveToElement();
+    }
+    return $attributes;
 }
 
 /**

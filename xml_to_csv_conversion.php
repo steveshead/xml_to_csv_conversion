@@ -15,6 +15,10 @@
  *   php xml_to_csv_conversion.php <input_dir>        # convert every *.xml in a directory
  *   php xml_to_csv_conversion.php <input> <out_dir>  # write CSVs into out_dir instead
  *
+ * Add --attributes (or -a) anywhere to also export XML attributes as
+ * columns: "@name" for the record's own attributes, "field@name" for a
+ * field's attributes.
+ *
  * Output: one CSV per detected record tag, named <input>.<tag>.csv,
  * written next to each input file unless <out_dir> is given.
  *
@@ -23,8 +27,24 @@
 
 require __DIR__ . '/lib/converter.php';
 
-$target = $argv[1] ?? __DIR__;
-$outputDirArg = $argv[2] ?? null;
+$includeAttributes = false;
+$args = [];
+foreach (array_slice($argv, 1) as $arg) {
+    if ($arg === '--attributes' || $arg === '-a') {
+        $includeAttributes = true;
+    } elseif ($arg === '--help' || $arg === '-h') {
+        echo "Usage: php xml_to_csv_conversion.php [--attributes] [input.xml|input_dir] [out_dir]\n";
+        exit(0);
+    } elseif (strlen($arg) > 1 && $arg[0] === '-') {
+        fwrite(STDERR, "Unknown option: $arg (try --help)\n");
+        exit(1);
+    } else {
+        $args[] = $arg;
+    }
+}
+
+$target = $args[0] ?? __DIR__;
+$outputDirArg = $args[1] ?? null;
 
 if (is_dir($target)) {
     $inputs = glob(rtrim($target, '/') . '/*.xml');
@@ -44,7 +64,7 @@ $failed = false;
 foreach ($inputs as $inputPath) {
     echo "Converting $inputPath\n";
     try {
-        $results = convertXmlToCsv($inputPath, $outputDirArg ?? dirname($inputPath));
+        $results = convertXmlToCsv($inputPath, $outputDirArg ?? dirname($inputPath), null, $includeAttributes);
     } catch (RuntimeException $e) {
         fwrite(STDERR, "  " . $e->getMessage() . "\n");
         $failed = true;

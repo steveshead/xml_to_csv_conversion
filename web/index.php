@@ -6,6 +6,7 @@ function iniBytes(string $v): int
     return $n << ($shifts[strtolower(substr(trim($v), -1))] ?? 0);
 }
 $maxBytes = min(iniBytes(ini_get('upload_max_filesize')), iniBytes(ini_get('post_max_size')));
+$zipAvailable = class_exists('ZipArchive');
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -75,8 +76,27 @@ $maxBytes = min(iniBytes(ini_get('upload_max_filesize')), iniBytes(ini_get('post
   td { padding: 8px 0; border-top: 1px solid var(--border); }
   td.num { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; padding-right: 16px; }
   td.act { text-align: right; width: 1%; white-space: nowrap; }
-  td a { color: var(--accent); font-weight: 600; text-decoration: none; }
-  td a:hover { text-decoration: underline; }
+  td.act > * + * { margin-left: 14px; }
+  td a, .link {
+    color: var(--accent); font: inherit; font-weight: 600; text-decoration: none;
+    background: none; border: 0; padding: 0; cursor: pointer;
+  }
+  td a:hover, .link:hover { text-decoration: underline; }
+
+  .options { display: flex; align-items: center; gap: 8px; margin-top: 14px; color: var(--muted); font-size: 14px; }
+  .options input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
+  .options label { cursor: pointer; }
+  .options code { font-size: 13px; }
+
+  td.preview-cell { padding: 0 0 12px; border-top: 0; }
+  .preview { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; max-width: 100%; }
+  .preview table { margin: 0; font-size: 12.5px; width: auto; min-width: 100%; }
+  .preview th, .preview td {
+    padding: 6px 10px; border-top: 1px solid var(--border); text-align: left;
+    white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis;
+  }
+  .preview th { border-top: 0; background: var(--bg); font-weight: 600; position: sticky; top: 0; }
+  .preview-note { color: var(--muted); font-size: 12px; margin: 6px 2px 0; }
   .job-actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 
   .note { margin-top: 32px; color: var(--muted); font-size: 13px; }
@@ -98,6 +118,11 @@ $maxBytes = min(iniBytes(ini_get('upload_max_filesize')), iniBytes(ini_get('post
     <input id="picker" type="file" accept=".xml,text/xml,application/xml" multiple hidden>
   </div>
 
+  <div class="options">
+    <input id="attributes" type="checkbox">
+    <label for="attributes">Include XML attributes as columns (for example <code>&lt;book id="7"&gt;</code> adds an <code>@id</code> column)</label>
+  </div>
+
   <ul id="jobs" aria-live="polite"></ul>
 
   <p class="note">Files are converted on this server and are not sent anywhere else. Converted files are deleted automatically after one hour, or right away when you click "Delete files".</p>
@@ -105,6 +130,8 @@ $maxBytes = min(iniBytes(ini_get('upload_max_filesize')), iniBytes(ini_get('post
 
 <script>
 const MAX_BYTES = <?= (int)$maxBytes ?>;
+const ZIP_AVAILABLE = <?= $zipAvailable ? 'true' : 'false' ?>;
+const attributesBox = document.getElementById('attributes');
 const drop = document.getElementById('drop');
 const picker = document.getElementById('picker');
 const jobsEl = document.getElementById('jobs');
@@ -127,7 +154,8 @@ function addFiles(fileList) {
     const job = renderJob(file);
     if (!/\.xml$/i.test(file.name)) { fail(job, 'This is not an .xml file.'); continue; }
     if (MAX_BYTES > 0 && file.size > MAX_BYTES) { fail(job, `File is ${fmtSize(file.size)}; the limit is ${fmtSize(MAX_BYTES)}.`); continue; }
-    queue.push({ file, job });
+    // Use the checkbox as it is when the file is added, not when its turn comes.
+    queue.push({ file, job, attributes: attributesBox.checked });
   }
   runQueue();
 }
@@ -136,18 +164,19 @@ async function runQueue() {
   if (running) return;
   running = true;
   while (queue.length) {
-    const { file, job } = queue.shift();
-    try { showResult(job, await upload(file, job)); }
+    const { file, job, attributes } = queue.shift();
+    try { showResult(job, await upload(file, job, attributes)); }
     catch (err) { fail(job, err.message); }
   }
   running = false;
 }
 
-function upload(file, job) {
+function upload(file, job, attributes) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const form = new FormData();
     form.append('file', file);
+    if (attributes) form.append('attributes', '1');
     xhr.open('POST', 'convert.php');
     xhr.upload.onprogress = e => {
       if (!e.lengthComputable) return;
@@ -203,16 +232,34 @@ function showResult(job, data) {
     const count = tr.insertCell(); count.className = 'num';
     count.textContent = `${f.count.toLocaleString()} rows · ${fmtSize(f.size)}`;
     const act = tr.insertCell(); act.className = 'act';
+
+    const toggle = document.createElement('button');
+    toggle.className = 'link'; toggle.textContent = 'Preview';
+    toggle.setAttribute('aria-expanded', 'false');
+    let previewRow = null;
+    toggle.onclick = () => {
+      if (previewRow) {
+        previewRow.remove(); previewRow = null;
+        toggle.textContent = 'Preview'; toggle.setAttribute('aria-expanded', 'false');
+        return;
+      }
+      previewRow = table.insertRow(tr.rowIndex + 1);
+      const cell = previewRow.insertCell();
+      cell.colSpan = 3; cell.className = 'preview-cell';
+      cell.append(renderPreview(f));
+      toggle.textContent = 'Hide preview'; toggle.setAttribute('aria-expanded', 'true');
+    };
+
     const a = document.createElement('a');
     a.href = `${base}&file=${encodeURIComponent(f.name)}`;
     a.textContent = 'Download';
-    act.append(a);
+    act.append(toggle, a);
   }
   job.el.append(table);
 
   const actions = document.createElement('div');
   actions.className = 'job-actions';
-  if (data.files.length > 1) {
+  if (data.files.length > 1 && ZIP_AVAILABLE) {
     const all = document.createElement('a');
     all.className = 'btn'; all.href = `${base}&all=1`; all.textContent = 'Download all (.zip)';
     actions.append(all);
@@ -225,6 +272,36 @@ function showResult(job, data) {
   };
   actions.append(del);
   job.el.append(actions);
+}
+
+function renderPreview(file) {
+  const [header = [], ...rows] = file.preview || [];
+  const wrap = document.createElement('div');
+  const scroller = document.createElement('div');
+  scroller.className = 'preview';
+  const table = document.createElement('table');
+  const headRow = table.createTHead().insertRow();
+  for (const name of header) {
+    const th = document.createElement('th');
+    th.textContent = th.title = name;
+    headRow.append(th);
+  }
+  const body = table.createTBody();
+  for (const row of rows) {
+    const tr = body.insertRow();
+    for (const value of row) {
+      const td = tr.insertCell();
+      td.textContent = td.title = value;
+    }
+  }
+  scroller.append(table);
+  const note = document.createElement('p');
+  note.className = 'preview-note';
+  note.textContent = file.count > rows.length
+    ? `First ${rows.length} of ${file.count.toLocaleString()} rows · ${header.length} columns`
+    : `${rows.length} ${rows.length === 1 ? 'row' : 'rows'} · ${header.length} columns`;
+  wrap.append(scroller, note);
+  return wrap;
 }
 
 function fmtSize(bytes) {

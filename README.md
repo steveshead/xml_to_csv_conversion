@@ -19,17 +19,16 @@ The simplest way to use it. From the project folder, run:
 ./serve.sh
 ```
 
+On Windows, double-click `serve.bat` instead, or run it from a Command Prompt.
+
 Then open <http://localhost:8080>, drag one or more XML files onto the page
-(or click **Choose files**), and download the CSVs. Files with more than one
-record type also get a **Download all (.zip)** button.
+(or click **Choose files**), and download the CSVs. Click **Preview** next to a
+CSV to see its columns and first few rows before downloading. Files with more
+than one record type also get a **Download all (.zip)** button. Tick **Include
+XML attributes as columns** before adding files to export attributes too (see
+[XML attributes](#xml-attributes)).
 
-On Windows, or anywhere without `bash`, run the same server directly:
-
-```sh
-php -d upload_max_filesize=1G -d post_max_size=1G -S 127.0.0.1:8080 -t web
-```
-
-Options for `serve.sh`:
+Options, for both `serve.sh` and `serve.bat`:
 
 | Variable     | Default     | Purpose                                              |
 |--------------|-------------|------------------------------------------------------|
@@ -37,7 +36,13 @@ Options for `serve.sh`:
 | `MAX_UPLOAD` | `1G`        | Largest XML file accepted                            |
 | `HOST`       | `127.0.0.1` | Set to `0.0.0.0` to allow other machines to connect  |
 
-For example: `PORT=9000 MAX_UPLOAD=2G ./serve.sh`.
+For example: `PORT=9000 MAX_UPLOAD=2G ./serve.sh`. On Windows, run
+`set PORT=9000` in the Command Prompt first, then `serve.bat`.
+
+The **Download all (.zip)** button needs PHP's `zip` extension. If it isn't
+enabled (common on Windows, where you turn it on with `extension=zip` in
+`php.ini`), the button is hidden and each CSV can still be downloaded on its
+own.
 
 Everything runs on your own machine and nothing is sent anywhere else.
 Converted CSVs are kept in your system's temp folder and deleted after an hour,
@@ -52,6 +57,7 @@ php xml_to_csv_conversion.php                   # convert every *.xml next to th
 php xml_to_csv_conversion.php <input.xml>       # convert one file
 php xml_to_csv_conversion.php <input_dir>       # convert every *.xml in a directory
 php xml_to_csv_conversion.php <input> <out_dir> # write the CSVs to out_dir instead
+php xml_to_csv_conversion.php --attributes ...  # also export XML attributes (or -a)
 ```
 
 Each CSV is named `<input>.<tag>.csv` and is written next to its input file
@@ -95,6 +101,32 @@ Ana,2024-03-01
 Ben,2025-07-19
 ```
 
+## XML attributes
+
+By default only element text is exported. With `--attributes` on the command
+line, or the checkbox in the web interface, attributes become columns too:
+
+- The record element's own attributes are named `@attribute`.
+- A field's attributes are named `field@attribute`.
+- Namespace declarations (`xmlns`, `xmlns:prefix`) are skipped.
+
+For example:
+
+```xml
+<books>
+  <book id="1"><title lang="en">Dune</title></book>
+  <book id="2"><title lang="en">Emma</title></book>
+</books>
+```
+
+becomes:
+
+```csv
+@id,title,title@lang
+1,Dune,en
+2,Emma,en
+```
+
 ## How it works
 
 - **Record detection:** a tag counts as a record if it appears at least twice
@@ -111,7 +143,9 @@ Ben,2025-07-19
 
 ## Limitations
 
-- Attributes are ignored. Only element text is exported.
+- Attributes are ignored unless you turn them on (see
+  [XML attributes](#xml-attributes)). Attributes on elements nested deeper
+  than a record's direct children are never exported.
 - Records are flattened to one level. Text inside deeper nested elements is
   joined into the value of the direct child that contains it.
 - If a record contains the same child tag more than once, the values are
